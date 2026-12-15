@@ -2,8 +2,8 @@ import Darwin
 import Foundation
 import Security
 
-/// The single locally paired TV. Its certificate is an exact DER pin.
-public struct SavedTV: Codable, Equatable, Sendable {
+/// A TV this installation paired earlier. Only its exact DER certificate is trusted.
+public struct KnownTV: Codable, Equatable, Sendable {
     public var host: String
     public var name: String
     public var certificate: Data
@@ -12,6 +12,62 @@ public struct SavedTV: Codable, Equatable, Sendable {
         self.host = host
         self.name = name
         self.certificate = certificate
+    }
+}
+
+/// The current locally paired TV, plus a bounded list of TVs paired earlier
+/// (home after a hotel, for example). Every certificate is an exact DER pin.
+/// The whole value is one file, so host, pin and list are committed together.
+public struct SavedTV: Codable, Equatable, Sendable {
+    public static let maximumPrevious = 4
+
+    public var host: String
+    public var name: String
+    public var certificate: Data
+    /// Earlier TVs, most recent first. Never contains the current certificate.
+    public var previous: [KnownTV]
+
+    public init(host: String, name: String, certificate: Data, previous: [KnownTV] = []) {
+        self.host = host
+        self.name = name
+        self.certificate = certificate
+        self.previous = previous
+    }
+
+    private enum CodingKeys: String, CodingKey { case host, name, certificate, previous }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        host = try container.decode(String.self, forKey: .host)
+        name = try container.decode(String.self, forKey: .name)
+        certificate = try container.decode(Data.self, forKey: .certificate)
+        // Files written before the list existed have no earlier TVs.
+        previous = try container.decodeIfPresent([KnownTV].self, forKey: .previous) ?? []
+    }
+
+    /// The remembered list once `next` becomes the current pin. The current TV
+    /// is kept; only entries beyond the bounded list are ever dropped.
+    public func retiring(to next: Data) -> [KnownTV] {
+        var result: [KnownTV] = []
+        if certificate != next { result.append(KnownTV(host: host, name: name, certificate: certificate)) }
+        for tv in previous where result.count < Self.maximumPrevious {
+            if tv.certificate == next || result.contains(where: { $0.certificate == tv.certificate }) { continue }
+            result.append(tv)
+        }
+        return result
+    }
+
+    /// A newly paired TV becomes current and this one is remembered.
+    public func pairing(host: String, name: String, certificate: Data) -> SavedTV {
+        SavedTV(host: host, name: name, certificate: certificate, previous: retiring(to: certificate))
+    }
+
+    /// An earlier TV becomes current at `host` after a ready pinned connection
+    /// proved its exact certificate. This TV is remembered in its place.
+    public func adopting(previous index: Int, at host: String) -> SavedTV {
+        let known = previous[index]
+        return SavedTV(host: host, name: known.name, certificate: known.certificate,
+                       previous: retiring(to: known.certificate))
     }
 
     /// Loads the saved pairing, or nil when none exists. Invalid storage fails
@@ -53,7 +109,7 @@ public struct SavedTV: Codable, Equatable, Sendable {
         guard status == 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
     }
 
-    /// Removes only the saved TV. The installation's Keychain identity remains.
+    /// Removes the saved TV and every earlier TV. The Keychain identity remains.
     public static func forget(at url: URL? = nil) throws {
         let location = try url ?? storageURL()
         do {
@@ -71,6 +127,16 @@ public struct SavedTV: Codable, Equatable, Sendable {
     }
 
     private func validate() throws {
+        try Self.validate(host: host, name: name, certificate: certificate)
+        guard previous.count <= Self.maximumPrevious else { throw StorageError.invalidFile }
+        var pins: Set<Data> = [certificate]
+        for tv in previous {
+            try Self.validate(host: tv.host, name: tv.name, certificate: tv.certificate)
+            guard pins.insert(tv.certificate).inserted else { throw StorageError.invalidFile }
+        }
+    }
+
+    private static func validate(host: String, name: String, certificate: Data) throws {
         var address = in_addr()
         guard host.utf8.count <= 15, host.withCString({ inet_pton(AF_INET, $0, &address) }) == 1 else {
             throw StorageError.invalidHost

@@ -35,6 +35,9 @@ final class OperationGate: @unchecked Sendable {
     @Published var status = "Add your TV to get started"
     @Published var detail = ""
     @Published var needsLocalNetworkAccess = false
+    /// Set only after a Setup address check matched no saved pin. Pairing that
+    /// address stays an explicit user action; it is never started automatically.
+    @Published private(set) var pairOfferHost: String?
     @Published var busy = false
     @Published var connected = false
     @Published var awaitingCode = false
@@ -243,7 +246,7 @@ final class OperationGate: @unchecked Sendable {
         busy = false; pending = 0; pictureBusy = false
         dogSequence += 1; dogMode = "unknown"; dogBusy = false
         dogStatus = "Check status to confirm Dog Mode on your TV."
-        needsLocalNetworkAccess = false
+        needsLocalNetworkAccess = false; pairOfferHost = nil
         keyboardState = nil; keyboardMode = false; keyboardNotice = ""
         keyboardShowRequest = 0; keyboardRemoteOverride = nil
         invalidateKeyboardInput()
@@ -292,7 +295,10 @@ final class OperationGate: @unchecked Sendable {
                 DispatchQueue.main.async {
                     guard self.generation == revision, !token.cancelled else { return }
                     do {
-                        let tv = SavedTV(host: address, name: name, certificate: pin)
+                        // The TV this replaces is remembered with its own exact pin,
+                        // so returning to it later needs no new code.
+                        let tv = self.saved?.pairing(host: address, name: name, certificate: pin)
+                            ?? SavedTV(host: address, name: name, certificate: pin)
                         try tv.save()
                         self.saved = tv; self.awaitingCode = false; self.code = ""
                         self.setupOpen = false; self.sync()
@@ -309,9 +315,18 @@ final class OperationGate: @unchecked Sendable {
         connect(to: saved.host, name: saved.name, saveAddress: false, recoverAddress: true,
                 keepSetupOpen: setupOpen)
     }
-    func reconnect() { connect(to: host.trimmingCharacters(in: .whitespacesAndNewlines), name: tvName, saveAddress: true) }
+    func reconnect() {
+        connect(to: host.trimmingCharacters(in: .whitespacesAndNewlines), name: tvName, saveAddress: true,
+                offerPairing: true)
+    }
+    /// Explicitly pair the address whose Setup check matched no saved pin.
+    func pairOfferedTV() {
+        guard let address = pairOfferHost, !busy else { return }
+        host = address
+        pair()
+    }
     private func connect(to address: String, name: String, saveAddress: Bool, recoverAddress: Bool = false,
-                         keepSetupOpen: Bool = false, dogAfterConnect: String? = nil) {
+                         keepSetupOpen: Bool = false, dogAfterConnect: String? = nil, offerPairing: Bool = false) {
         guard let saved else { return }
         guard validateAddress(address) else { return }
         reset(); busy = true; status = "Connecting…"; detail = ""
@@ -345,11 +360,14 @@ final class OperationGate: @unchecked Sendable {
             do {
                 guard !token.cancelled else { return }
                 let identity = try ClientIdentity.loadOrCreate()
-                let result = try TVConnectionRecovery.connect(host: address, recover: recoverAddress,
+                // The current pin first, then TVs paired earlier, each with its own exact pin.
+                let result = try TVConnectionRecovery.connect(host: address, earlierHosts: saved.previous.map(\.host),
+                                                               recover: recoverAddress,
                                                                cancelled: { token.cancelled },
                                                                open: { $0.isOpen }, close: { $0.close() },
-                                                               connect: { candidate, timeout in
-                    let session = try TVRemote.connect(host: candidate, pin: saved.certificate,
+                                                               connect: { candidate, earlier, timeout in
+                    let pin = earlier.map { saved.previous[$0].certificate } ?? saved.certificate
+                    let session = try TVRemote.connect(host: candidate, pin: pin,
                                                        identity: identity, timeout: timeout,
                                                        cancelled: { token.cancelled })
                     token.own { session.close() }
@@ -359,9 +377,17 @@ final class OperationGate: @unchecked Sendable {
                 DispatchQueue.main.async {
                     guard self.generation == revision, !token.cancelled else { return }
                     do {
-                        guard session.isOpen else { throw TVProtocolError.closed }
-                        if saveAddress || connectedAddress != saved.host {
-                            let updated = SavedTV(host: connectedAddress, name: name, certificate: saved.certificate)
+                        // Commit only against the exact pin list this attempt verified.
+                        guard session.isOpen, self.saved == saved else { throw TVProtocolError.closed }
+                        var name = name
+                        if let earlier = result.earlier {
+                            // A ready pinned connection proved this earlier TV. It becomes
+                            // current and the previous current TV is remembered, in one file.
+                            let updated = saved.adopting(previous: earlier, at: connectedAddress)
+                            try updated.save(); self.saved = updated; name = updated.name
+                        } else if saveAddress || connectedAddress != saved.host {
+                            var updated = saved
+                            updated.host = connectedAddress; updated.name = name
                             try updated.save(); self.saved = updated
                         }
                         self.host = connectedAddress; self.tvName = name
@@ -389,7 +415,7 @@ final class OperationGate: @unchecked Sendable {
                         self.status = "Address was not saved"; self.detail = error.localizedDescription
                     }
                 }
-            } catch { self.report(error, revision: revision) }
+            } catch { self.report(error, revision: revision, offerPairingAt: offerPairing ? address : nil) }
         }
     }
     func forget() {
@@ -580,9 +606,13 @@ final class OperationGate: @unchecked Sendable {
             self.detail = "A widget control expired before it could be sent. It was not retried."
         }
     }
-    private nonisolated func report(_ error: Error, revision: Int) {
+    private nonisolated func report(_ error: Error, revision: Int, offerPairingAt pairHost: String? = nil) {
         DispatchQueue.main.async {
             guard self.generation == revision else { return }
+            switch error {
+            case TVProtocolError.cancelled, TVProtocolError.localNetworkDenied: self.pairOfferHost = nil
+            default: self.pairOfferHost = pairHost
+            }
             let recoverableCode: Bool
             switch error {
             case TVProtocolError.invalidCode, TVProtocolError.codeMismatch: recoverableCode = true

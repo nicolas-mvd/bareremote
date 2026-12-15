@@ -20,7 +20,7 @@ public enum TVProtocolError: LocalizedError {
         case .invalidAddress: return "Enter the TV’s numeric IP address."
         case .invalidCode: return "Enter the six hexadecimal characters shown on your TV."
         case .codeMismatch: return "The code does not match this TV. Check all six characters."
-        case .identityChanged: return "The TV’s identity changed. Pair again using a TV code."
+        case .identityChanged: return "This TV is not paired with this Mac, or its pairing was reset. Pair it with a TV code."
         case .timedOut: return "The TV connection timed out."
         case .cancelled: return "The TV operation was cancelled."
         case .closed: return "The TV connection is closed."

@@ -23,7 +23,7 @@ final class TVConnectionRecoveryTests: XCTestCase {
         let session = Session()
         var attempts: [String] = [], scans = 0
         let result = try TVConnectionRecovery.connect(host: old, recover: true, cancelled: { false },
-                                                       open: { (session: Session) in session.open }, close: { $0.close() }, connect: { host, timeout in
+                                                       open: { (session: Session) in session.open }, close: { $0.close() }, connect: { host, _, timeout in
             attempts.append(host)
             XCTAssertEqual(timeout, 3)
             return session
@@ -44,7 +44,7 @@ final class TVConnectionRecoveryTests: XCTestCase {
         let session = Session()
         var attempts: [String] = [], scans = 0, stopped = 0
         let result = try TVConnectionRecovery.connect(host: old, recover: true, cancelled: { false },
-                                                       open: { (session: Session) in session.open }, close: { $0.close() }, connect: { host, timeout in
+                                                       open: { (session: Session) in session.open }, close: { $0.close() }, connect: { host, _, timeout in
             attempts.append(host)
             if host == self.old { throw TVProtocolError.timedOut }
             XCTAssertLessThanOrEqual(timeout, 2)
@@ -70,7 +70,7 @@ final class TVConnectionRecoveryTests: XCTestCase {
         XCTAssertThrowsError(try {
             let result: TVConnectionRecovery.Result<Session> = try TVConnectionRecovery.connect(
                 host: old, recover: true, cancelled: { false }, open: { (session: Session) in session.open }, close: { $0.close() },
-                connect: { host, _ in attempts.append(host); throw TVProtocolError.identityChanged },
+                connect: { host, _, _ in attempts.append(host); throw TVProtocolError.identityChanged },
                 scan: {
                     scans += 1
                     return self.candidates((20...27).map { "192.168.1.\($0)" })
@@ -88,7 +88,7 @@ final class TVConnectionRecoveryTests: XCTestCase {
         var attempts: [String] = []
         XCTAssertThrowsError(try TVConnectionRecovery.connect(
             host: old, recover: true, cancelled: { false }, open: { (session: Session) in session.open },
-            close: { $0.close() }, connect: { host, _ in
+            close: { $0.close() }, connect: { host, _, _ in
                 attempts.append(host); throw TVProtocolError.connection("Offline")
             }, scan: { self.candidates([]) }))
         XCTAssertEqual(attempts, [old])
@@ -98,7 +98,7 @@ final class TVConnectionRecoveryTests: XCTestCase {
         var scans = 0
         XCTAssertThrowsError(try TVConnectionRecovery.connect(
             host: moved, recover: false, cancelled: { false }, open: { (session: Session) in session.open },
-            close: { $0.close() }, connect: { _, _ in throw TVProtocolError.identityChanged },
+            close: { $0.close() }, connect: { _, _, _ in throw TVProtocolError.identityChanged },
             scan: { scans += 1; return self.candidates([]) })) { error in
                 guard case TVProtocolError.identityChanged = error else { return XCTFail("Unexpected error: \(error)") }
             }
@@ -109,7 +109,7 @@ final class TVConnectionRecoveryTests: XCTestCase {
         var scans = 0
         XCTAssertThrowsError(try TVConnectionRecovery.connect(
             host: old, recover: true, cancelled: { false }, open: { (session: Session) in session.open },
-            close: { $0.close() }, connect: { _, _ in throw TVProtocolError.localNetworkDenied },
+            close: { $0.close() }, connect: { _, _, _ in throw TVProtocolError.localNetworkDenied },
             scan: { scans += 1; return self.candidates([]) })) { error in
                 guard case TVProtocolError.localNetworkDenied = error else { return XCTFail("Unexpected error: \(error)") }
             }
@@ -121,7 +121,7 @@ final class TVConnectionRecoveryTests: XCTestCase {
         let session = Session()
         XCTAssertThrowsError(try {
             let result = try TVConnectionRecovery.connect(host: old, recover: true, cancelled: { stopped },
-                                                          open: { (session: Session) in session.open }, close: { $0.close() }, connect: { host, _ in
+                                                          open: { (session: Session) in session.open }, close: { $0.close() }, connect: { host, _, _ in
                 if host == self.old { throw TVProtocolError.timedOut }
                 stopped = true // A close/Sync races the candidate's ready callback.
                 return session
@@ -146,7 +146,7 @@ final class TVConnectionRecoveryTests: XCTestCase {
                 let _: TVConnectionRecovery.Result<Session> = try TVConnectionRecovery.connect(
                     host: self.old, recover: true, cancelled: { token.cancelled },
                     open: { (session: Session) in session.open }, close: { $0.close() },
-                    connect: { _, _ in throw TVProtocolError.timedOut }, scan: { scanning.fulfill(); return found })
+                    connect: { _, _, _ in throw TVProtocolError.timedOut }, scan: { scanning.fulfill(); return found })
                 XCTFail("A cancelled scan cannot connect")
             } catch {
                 guard case TVProtocolError.cancelled = error else { return XCTFail("Unexpected error: \(error)") }
@@ -164,7 +164,7 @@ final class TVConnectionRecoveryTests: XCTestCase {
         let late = Session()
         XCTAssertThrowsError(try TVConnectionRecovery.connect(
             host: old, recover: true, cancelled: { false }, now: { clock },
-            open: { (session: Session) in session.open }, close: { $0.close() }, connect: { host, timeout in
+            open: { (session: Session) in session.open }, close: { $0.close() }, connect: { host, _, timeout in
                 timeouts.append(timeout)
                 clock += timeout
                 if timeout < 2 { return late }
@@ -180,13 +180,112 @@ final class TVConnectionRecoveryTests: XCTestCase {
         closed.open = false
         let result = try TVConnectionRecovery.connect(
             host: old, recover: true, cancelled: { false }, open: { (session: Session) in session.open },
-            close: { $0.close() }, connect: { host, _ in
+            close: { $0.close() }, connect: { host, _, _ in
                 if host == self.old { throw TVProtocolError.timedOut }
                 return host == "192.168.1.20" ? closed : ready
             }, scan: { self.candidates(["192.168.1.20", self.moved]) })
         XCTAssertEqual(closed.closes, 1)
         XCTAssertEqual(result.host, moved)
         XCTAssertTrue(result.session === ready)
+    }
+
+    // Home TV paired first, then a hotel TV paired with a code: the hotel TV is
+    // current and home is remembered as earlier TV 0 with its own exact pin.
+    private let hotel = "10.20.30.40"
+    private let home = "192.168.1.9"
+
+    func testBackHomeAfterHotelReconnectsWithEarlierPinAtItsSavedAddress() throws {
+        let session = Session()
+        var attempts: [String] = [], scans = 0
+        let result = try TVConnectionRecovery.connect(
+            host: hotel, earlierHosts: [home], recover: true, cancelled: { false },
+            open: { (session: Session) in session.open }, close: { $0.close() }, connect: { host, pin, _ in
+                attempts.append("\(host)#\(pin.map(String.init) ?? "current")")
+                guard host == self.home else { throw TVProtocolError.timedOut } // Hotel TV is far away.
+                guard pin == 0 else { throw TVProtocolError.identityChanged }
+                return session
+            }, scan: { scans += 1; return self.candidates([]) })
+        XCTAssertEqual(result.host, home)
+        XCTAssertEqual(result.earlier, 0, "Only the caller may commit the proven earlier TV")
+        XCTAssertTrue(result.session === session)
+        XCTAssertEqual(attempts, ["\(hotel)#current", "\(home)#0"], "An unreachable address is not tried with other pins")
+        XCTAssertEqual(scans, 1)
+    }
+
+    func testHomeAndHotelAtSameAddressTriesEarlierPinsWithoutBrowsing() throws {
+        // Both routers hand out 192.168.1.9: home answers with its own certificate.
+        let session = Session()
+        var pins: [Int?] = [], scans = 0
+        let result = try TVConnectionRecovery.connect(
+            host: home, earlierHosts: ["192.168.1.30", home], recover: false, cancelled: { false },
+            open: { (session: Session) in session.open }, close: { $0.close() }, connect: { host, pin, timeout in
+                XCTAssertEqual(host, self.home)
+                pins.append(pin)
+                XCTAssertEqual(timeout, pin == nil ? 3 : 2)
+                guard pin == 1 else { throw TVProtocolError.identityChanged }
+                return session
+            }, scan: { scans += 1; return self.candidates([]) })
+        XCTAssertEqual(result.host, home)
+        XCTAssertEqual(result.earlier, 1)
+        XCTAssertEqual(pins, [nil, 0, 1])
+        XCTAssertEqual(scans, 0)
+    }
+
+    func testSetupCheckMatchingNoSavedPinReportsUnpairedWithoutBrowsing() {
+        var pins: [Int?] = [], scans = 0
+        XCTAssertThrowsError(try TVConnectionRecovery.connect(
+            host: moved, earlierHosts: [home, "192.168.1.30"], recover: false, cancelled: { false },
+            open: { (session: Session) in session.open }, close: { $0.close() }, connect: { _, pin, _ in
+                pins.append(pin); throw TVProtocolError.identityChanged
+            }, scan: { scans += 1; return self.candidates([]) })) { error in
+                // The model offers explicit "Pair this TV with a code" for this failure.
+                guard case TVProtocolError.identityChanged = error else { return XCTFail("Unexpected error: \(error)") }
+            }
+        XCTAssertEqual(pins, [nil, 0, 1])
+        XCTAssertEqual(scans, 0)
+    }
+
+    func testUnreachableSetupAddressIsNotRetriedWithEarlierPins() {
+        var pins: [Int?] = []
+        XCTAssertThrowsError(try TVConnectionRecovery.connect(
+            host: moved, earlierHosts: [home], recover: false, cancelled: { false },
+            open: { (session: Session) in session.open }, close: { $0.close() }, connect: { _, pin, _ in
+                pins.append(pin); throw TVProtocolError.timedOut
+            }, scan: { self.candidates([]) })) { error in
+                guard case TVProtocolError.timedOut = error else { return XCTFail("Unexpected error: \(error)") }
+            }
+        XCTAssertEqual(pins, [nil])
+    }
+
+    func testHomeTVAtNewAddressIsFoundByScanWithItsEarlierPin() throws {
+        let homeNow = "192.168.1.31", session = Session()
+        var attempts: [String] = []
+        let result = try TVConnectionRecovery.connect(
+            host: hotel, earlierHosts: [home], recover: true, cancelled: { false },
+            open: { (session: Session) in session.open }, close: { $0.close() }, connect: { host, pin, _ in
+                attempts.append("\(host)#\(pin.map(String.init) ?? "current")")
+                guard host == homeNow else { throw TVProtocolError.timedOut }
+                guard pin == 0 else { throw TVProtocolError.identityChanged }
+                return session
+            }, scan: { self.candidates([self.hotel, homeNow]) })
+        XCTAssertEqual(result.host, homeNow)
+        XCTAssertEqual(result.earlier, 0)
+        XCTAssertEqual(attempts, ["\(hotel)#current", "\(home)#0", "\(homeNow)#current", "\(homeNow)#0"])
+    }
+
+    func testCancellationDuringEarlierPinDoesNotReturnTheEarlierTV() {
+        var stopped = false
+        let late = Session()
+        XCTAssertThrowsError(try TVConnectionRecovery.connect(
+            host: home, earlierHosts: [home], recover: false, cancelled: { stopped },
+            open: { (session: Session) in session.open }, close: { $0.close() }, connect: { _, pin, _ in
+                guard pin == 0 else { throw TVProtocolError.identityChanged }
+                stopped = true // Forget or Cancel races the earlier TV's ready connection.
+                return late
+            }, scan: { self.candidates([]) })) { error in
+                guard case TVProtocolError.cancelled = error else { return XCTFail("Unexpected error: \(error)") }
+            }
+        XCTAssertEqual(late.closes, 1)
     }
 
     func testNoResultWaitHonorsItsScanDeadline() {

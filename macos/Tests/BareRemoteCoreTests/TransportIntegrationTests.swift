@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+import Security
 @testable import BareRemoteCore
 
 final class TransportIntegrationTests: XCTestCase {
@@ -89,6 +90,16 @@ final class TransportIntegrationTests: XCTestCase {
         remote.close()
         XCTAssertFalse(remote.isOpen)
         wait(for: [disconnected], timeout: 0.6)
+    }
+
+    func testAnotherSavedTVsPinIsReportedAsReachableIdentityMismatch() throws {
+        // Recovery tries an earlier TV's pin only after this exact classification.
+        let otherPin = SecCertificateCopyData(identity.certificate) as Data
+        XCTAssertThrowsError(try TVRemote.connect(host: "127.0.0.1", port: remotePort, pin: otherPin, identity: identity)) { error in
+            guard case TVProtocolError.identityChanged = error else { return XCTFail("Unexpected error: \(error)") }
+        }
+        let remote = try TVRemote.connect(host: "127.0.0.1", port: remotePort, pin: pin, identity: identity)
+        remote.close()
     }
 
     private func open(mode: Int) throws -> TLSTransport {

@@ -120,6 +120,12 @@ struct SetupView: View {
                 Text(model.detail).font(.callout).foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             }
+            if let offer = model.pairOfferHost, model.saved != nil, !connectionBusy {
+                // Shown only after a Setup check matched no saved pin, never started automatically.
+                Button("Pair this TV with a code") { discovery.stop(); model.pairOfferedTV() }
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityHint("Requests a pairing code on the TV at \(offer)")
+            }
             if model.needsLocalNetworkAccess {
                 Button("Open Local Network Settings") {
                     if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork") {
@@ -174,7 +180,7 @@ struct SetupView: View {
             }
             Text(model.saved == nil
                  ? "Your TV must support Android TV Remote Service v2. It will show a six-character code."
-                 : "Use this address checks your saved TV’s identity. A different or reset TV needs a new code.")
+                 : "Use this address checks it against the TVs this Mac paired before. Any other or reset TV needs a new code.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }

@@ -48,6 +48,11 @@ current; host, certificate and list are committed together and restored on a
 failed commit. Forget clears the list. Nothing is migrated from before 0.7.2.
 When a Setup check fails, the UI offers an explicit **Pair this TV with a code**
 for that address; it is never started automatically.
+The macOS app does the same after 0.4.1: earlier TVs are stored in the same
+`tv.json` (`previous`, up to four) so host, pin and list are replaced by one
+atomic rename. Another TV's pin is tried at an address only after the TV there
+answered with a different certificate. A **Use this address** check that
+matches no pin offers **Pair this TV with a code**.
 
 An unpaired phone or one awaiting the legacy identity migration still uses the
 TV-code pairing flow. **Pair with a TV code** is a separate deliberate action for
