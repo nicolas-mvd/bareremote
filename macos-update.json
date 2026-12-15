@@ -1,7 +1,7 @@
 {
-  "versionCode": 15,
-  "versionName": "0.4.1",
-  "zipUrl": "https://github.com/nicolas-mvd/bareremote/releases/download/macos-v0.4.1-prototype/BareRemote-macOS.zip",
-  "sha256": "c3f8f86b284c3210755651fabbf31e95f98e820bd31dd9f5472a04319f3cad1b",
-  "size": 1813812
+  "versionCode": 16,
+  "versionName": "0.4.2",
+  "zipUrl": "https://github.com/nicolas-mvd/bareremote/releases/download/macos-v0.4.2-prototype/BareRemote-macOS.zip",
+  "sha256": "5c843827674c6f17ef04a91038c32718b092b54fc4c1ff01de3eb8abbff70502",
+  "size": 1861816
 }
