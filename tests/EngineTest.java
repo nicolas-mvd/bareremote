@@ -28,6 +28,7 @@ public final class EngineTest {
         dogModeCancellationAndTimeout();
         dogModeUnavailableKeepsRemote();
         automaticAddressRecovery();
+        earlierPairedTvReturnsWithoutCode();
         automaticRecoveryOwnerCancellation();
         automaticRecoveryCandidateCancellation();
         automaticRecoveryPersistenceAndNoMatch();
@@ -325,6 +326,45 @@ public final class EngineTest {
                         "picture toggle is never duplicated during recovery "+scenario);
                 if(scenario!=0)waitFor(()->results.size()==1);
                 if(scenario!=0)check(results.get(0)==null,"recovered action completes once "+scenario);
+            } finally {shutdown(engine);}
+        }
+    }
+
+    /** Home TV (pin 1) → hotel TV paired with a code (pin 2) → back home without a code. */
+    private static void earlierPairedTvReturnsWithoutCode() throws Exception {
+        for (int scenario=0;scenario<3;scenario++) {
+            Context context=new Context(); RemoteEngine engine=engine(context);
+            SharedPreferences prefs=context.getSharedPreferences("remote",Context.MODE_PRIVATE);
+            try {
+                engine.resume(); idle(engine);
+                engine.startPairing("192.0.2.50"); idle(engine);
+                engine.finishPairing("ABC123"); idle(engine); idle(engine);
+                check("192.0.2.50".equals(engine.host()) && "Ag==".equals(prefs.getString("certificate",""))
+                        && "192.0.2.1 AQ==".equals(prefs.getString("previous_tvs","")),
+                        "pairing a second TV keeps the first TV's exact pin "+scenario);
+                engine.pause(); idle(engine);
+                TvProtocol.Remote.reset(); TvDiscovery.reset();
+                TvProtocol.Remote.failHost="192.0.2.50";
+                TvProtocol.Remote.tvPins.put("192.0.2.1",(byte)(scenario==1?9:1));
+                if(scenario==1){TvProtocol.Remote.tvPins.put("192.0.2.7",(byte)1);TvDiscovery.emit("192.0.2.7");}
+                String home=scenario==1?"192.0.2.7":"192.0.2.1";
+                if(scenario==2){
+                    List<String> result=new ArrayList<>();
+                    engine.resume(); idle(engine);
+                    engine.reconnectTo("192.0.2.1",result::add); idle(engine); Handler.drain();
+                    waitFor(()->result.size()==1);
+                    check(result.get(0)==null,"selecting the earlier TV reconnects without a code");
+                } else { engine.resume(); idle(engine); Handler.advance(750); idle(engine); }
+                check(home.equals(engine.host()) && "AQ==".equals(prefs.getString("certificate",""))
+                        && "192.0.2.50 Ag==".equals(prefs.getString("previous_tvs","")),
+                        "earlier TV becomes active and the hotel TV is remembered "+scenario);
+                check(TvProtocol.Pairing.starts==1 && TvProtocol.Remote.keys.isEmpty(),
+                        "returning home sends no pairing request or key "+scenario);
+                check(TvProtocol.Remote.connections.stream().anyMatch(c->c.isOpen()
+                        && home.equals(c.host) && java.util.Arrays.equals(c.pin,new byte[]{1})),
+                        "connection to the earlier TV uses its own pin "+scenario);
+                engine.forget();
+                check("".equals(prefs.getString("previous_tvs","")),"Forget clears remembered TVs "+scenario);
             } finally {shutdown(engine);}
         }
     }

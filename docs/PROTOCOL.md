@@ -38,6 +38,17 @@ requests are sent and no uncertain command is replayed. The verified connection
 then becomes the shared app/widget session; later widget sessions use the new
 saved address.
 
+From Android 0.7.2, pairing a new TV moves the previous one into a bounded list
+of up to four earlier TVs (`previous_tvs`), each with its own address and exact
+certificate. Automatic recovery tries their saved addresses while the short scan
+runs, and each discovered candidate is checked against the current pin, then
+the earlier pins, stopping at an unreachable address. Address checks from Setup
+also accept an earlier pin. Only a ready pinned connection makes an earlier TV
+current; host, certificate and list are committed together and restored on a
+failed commit. Forget clears the list. Nothing is migrated from before 0.7.2.
+When a Setup check fails, the UI offers an explicit **Pair this TV with a code**
+for that address; it is never started automatically.
+
 An unpaired phone or one awaiting the legacy identity migration still uses the
 TV-code pairing flow. **Pair with a TV code** is a separate deliberate action for
 a different or reset TV. A failed saved-TV check never falls back to pairing or

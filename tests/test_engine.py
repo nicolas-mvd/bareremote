@@ -205,6 +205,7 @@ final class TvProtocol {
         static volatile CountDownLatch connectGate, connectEntered, writeEntered;
         static volatile boolean blockWrite, holdPictureReplies, unsupportedPicture;
         static volatile String failHost, pinRejectHost;
+        static final java.util.Map<String,Byte> tvPins = new java.util.concurrent.ConcurrentHashMap<>();
         static final java.util.List<PictureStateClient> pictureRequests = new CopyOnWriteArrayList<>();
         static volatile boolean holdDogReplies, unsupportedDog;
         static final java.util.List<DogStateClient> dogRequests = new CopyOnWriteArrayList<>();
@@ -250,9 +251,10 @@ final class TvProtocol {
             if(cancelled.getAsBoolean()){next.close();throw new java.io.IOException("Control cancelled");}
             // Model adapter failures only. The protocol suite separately exercises
             // the real mutual-TLS certificate pin on loopback sockets.
-            if (host.equals(failHost) || host.equals(pinRejectHost)) {
+            Byte served=tvPins.get(host);
+            if (host.equals(failHost) || host.equals(pinRejectHost) || (served!=null && pin[0]!=served)) {
                 next.close();
-                throw new java.io.IOException(host.equals(pinRejectHost)
+                throw new java.io.IOException(!host.equals(failHost)
                         ? "TV certificate changed. Pair again in Setup." : "Connection refused");
             }
             if(readyHook!=null)readyHook.accept(host);
@@ -290,7 +292,7 @@ final class TvProtocol {
         }
         void sendLongKey(int key) throws Exception { sendKey(key); }
         void close() { open=false; closed.countDown(); }
-        static void reset() { budgets.clear(); readyHook=null; connections.clear(); texts.clear(); keys.clear(); modes.clear(); inputs.clear(); dogRequests.clear(); dogActions.clear(); dogSetups.clear(); holdDogReplies=false; unsupportedDog=false; pictureRequests.clear(); pictureToggles.clear(); holdPictureReplies=false; unsupportedPicture=false; connectGate=null; connectEntered=null; writeEntered=null; blockWrite=false; failHost=null; pinRejectHost=null; }
+        static void reset() { budgets.clear(); readyHook=null; connections.clear(); texts.clear(); keys.clear(); modes.clear(); inputs.clear(); dogRequests.clear(); dogActions.clear(); dogSetups.clear(); holdDogReplies=false; unsupportedDog=false; pictureRequests.clear(); pictureToggles.clear(); holdPictureReplies=false; unsupportedPicture=false; connectGate=null; connectEntered=null; writeEntered=null; blockWrite=false; failHost=null; pinRejectHost=null; tvPins.clear(); }
     }
 }
 """,

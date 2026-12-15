@@ -11,7 +11,11 @@ import java.io.IOException;
 import java.net.SocketTimeoutException;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashSet;
+import java.util.List;
 import java.util.LinkedHashSet;
 import java.util.ArrayDeque;
 import java.util.Set;
@@ -69,6 +73,9 @@ final class RemoteEngine {
     private volatile boolean pairingBusy;
     private volatile String host;
     private volatile byte[] pin;
+    // TVs paired earlier with the current identity. Each keeps its own exact pin; the
+    // active TV is never in this list. Written only with host/certificate in one commit.
+    private volatile List<KnownTv> knownTvs = Collections.emptyList();
     private volatile int pairedIdentityVersion;
     private volatile String status;
     private volatile String pendingHost;
@@ -80,6 +87,7 @@ final class RemoteEngine {
     private static final int OPEN_CONNECTION_MS = 10_000;
     private static final int QUICK_SCAN_MS = 3_000;
     private static final int MAX_RECOVERY_CANDIDATES = 4;
+    private static final int MAX_KNOWN_TVS = 4;
 
     private RemoteEngine(Context context) {
         this.context = context;
@@ -88,6 +96,7 @@ final class RemoteEngine {
         try { pin = Base64.decode(preferences.getString("certificate", ""), Base64.NO_WRAP); }
         catch (IllegalArgumentException invalid) { pin = null; }
         pairedIdentityVersion = preferences.getInt("pairing_identity_version", 0);
+        knownTvs = decodeKnownTvs(preferences.getString("previous_tvs", ""));
         status = readyStatus();
         worker.allowCoreThreadTimeOut(true);
         pictureWorker.allowCoreThreadTimeOut(true);
@@ -178,7 +187,7 @@ final class RemoteEngine {
             int token = generation.incrementAndGet();
             cancelInactivePictureRequests();
             closeRemote();
-            request = new AddressReconnect(token, clean, pin.clone(), completion);
+            request = new AddressReconnect(token, clean, pin.clone(), knownTvs, completion);
             addressReconnect = request;
         }
         state("Checking saved TV…", request.token);
@@ -192,7 +201,7 @@ final class RemoteEngine {
                 }
                 // Normal control-port readiness proves both the saved server pin and
                 // acceptance of this phone's existing Keystore identity. No code or key is sent.
-                TvProtocol.Remote candidate = TvProtocol.Remote.connect(clean, 6466, request.certificate, identity);
+                TvProtocol.Remote candidate = connectAddress(request);
                 synchronized (connectionLock) {
                     try {
                         if (!canReconnectTo(request)) {
@@ -228,17 +237,42 @@ final class RemoteEngine {
         final int token, foregroundToken = foregroundGeneration.get();
         final String address;
         final byte[] certificate;
+        final List<KnownTv> others;
         final Completion completion;
         final long deadline = SystemClock.elapsedRealtime() + 7000;
         final AtomicBoolean completed = new AtomicBoolean();
         TvProtocol.Remote candidate; // Guarded by connectionLock; never used for controls before commit.
+        byte[] matched; // The exact pin that candidate proved; guarded by connectionLock.
         Runnable timeout;
-        AddressReconnect(int token, String address, byte[] certificate, Completion completion) {
+        AddressReconnect(int token, String address, byte[] certificate, List<KnownTv> others,
+                Completion completion) {
             this.token = token;
             this.address = address;
             this.certificate = certificate;
+            this.others = others;
             this.completion = completion;
         }
+    }
+
+    /** The saved TV's pin first, then TVs paired earlier; never a pairing request. */
+    private TvProtocol.Remote connectAddress(AddressReconnect request) throws Exception {
+        Exception first = null;
+        for (int index = -1; index < request.others.size(); index++) {
+            byte[] trusted = index < 0 ? request.certificate : request.others.get(index).certificate;
+            long remaining = request.deadline - SystemClock.elapsedRealtime();
+            if (remaining < 300) throw first != null ? first : new SocketTimeoutException("Reconnect expired");
+            try {
+                TvProtocol.Remote connected = TvProtocol.Remote.connect(request.address, 6466, trusted, identity,
+                        (int) Math.min(5000, remaining), () -> request.completed.get());
+                synchronized (connectionLock) { request.matched = trusted; }
+                return connected;
+            } catch (Exception failure) {
+                if (first == null) first = failure;
+                // Only a reachable TV that rejected this pin is worth another saved pin.
+                if (unreachable(failure)) throw first;
+            }
+        }
+        throw first;
     }
 
     private boolean canReconnectTo(AddressReconnect request) throws SocketTimeoutException {
@@ -256,7 +290,8 @@ final class RemoteEngine {
                     throw new IOException("TV disconnected");
                 // This commit and lifecycle/Setup mutations run serially on the main
                 // handler. Cancellation cannot turn a stale verification into saved trust.
-                if (!saveAddress(request.address)) {
+                boolean activeTv = request.matched == null || request.matched == request.certificate;
+                if (activeTv ? !saveAddress(request.address) : !adoptKnownTv(request.address, request.matched)) {
                     endReconnectTo(request, "Could not save the TV address. Scan again to retry.");
                     return;
                 }
@@ -297,10 +332,18 @@ final class RemoteEngine {
         finish(request.completion, error, request.token, -1, request.foregroundToken, false);
     }
 
+    /** No TV answered at all, so trying another saved pin there cannot help. */
+    private static boolean unreachable(Exception failure) {
+        return !(failure instanceof IOException) || failure instanceof SocketTimeoutException
+                || failure instanceof java.net.SocketException || failure instanceof java.net.UnknownHostException;
+    }
+
     private static String reconnectToError(Exception failure) {
         if (failure instanceof SocketTimeoutException)
             return "TV timed out. Check Wi-Fi and the TV address, then scan again.";
-        return "Could not reconnect with the saved pairing. Check the TV address. If this TV was reset or its trust changed, choose Pair with a TV code.";
+        if (unreachable(failure))
+            return "No TV answered at this address. Check Wi-Fi and the TV address, then scan again.";
+        return "This TV is not paired with this phone, or its pairing was reset. Pair it with a TV code.";
     }
 
     /** The widget foreground service owns its idle timer, notification and lifetime. */
@@ -407,7 +450,8 @@ final class RemoteEngine {
                     // UI mutations and this final commit run serially, so Forget/Cancel
                     // cannot race a stale pairing into becoming the saved TV.
                     if (!current(token) || !foreground) return;
-                    boolean saved = savePairing(address, certificate);
+                    List<KnownTv> retained = retiring(certificate);
+                    boolean saved = savePairing(address, certificate, retained);
                     if (!saved) {
                         cancelPairing();
                         error("Could not save pairing. Request a new code to retry.");
@@ -415,6 +459,7 @@ final class RemoteEngine {
                     }
                     host = address;
                     pin = certificate;
+                    knownTvs = retained;
                     pairedIdentityVersion = PhoneIdentity.VERSION;
                     publishPictureState("unknown");
                     pairingBusy = false;
@@ -441,17 +486,88 @@ final class RemoteEngine {
         }, null);
     }
 
-    private boolean savePairing(String address, byte[] certificate) {
+    private boolean savePairing(String address, byte[] certificate, List<KnownTv> retained) {
         String oldHost = preferences.getString("host", "");
         String oldCertificate = preferences.getString("certificate", "");
+        String oldKnown = preferences.getString("previous_tvs", "");
         int oldIdentityVersion = preferences.getInt("pairing_identity_version", 0);
         if (preferences.edit().putString("host", address)
                 .putString("certificate", Base64.encodeToString(certificate, Base64.NO_WRAP))
+                .putString("previous_tvs", encodeKnownTvs(retained))
                 .putInt("pairing_identity_version", PhoneIdentity.VERSION).commit()) return true;
         // A failed disk commit can still replace SharedPreferences' in-memory map.
         // Restore the old trust and migration marker before another Activity reads it.
         preferences.edit().putString("host", oldHost).putString("certificate", oldCertificate)
+                .putString("previous_tvs", oldKnown)
                 .putInt("pairing_identity_version", oldIdentityVersion).commit();
+        return false;
+    }
+
+    /** A TV this installation paired earlier; only its exact certificate is trusted. */
+    private static final class KnownTv {
+        final String host;
+        final byte[] certificate;
+        KnownTv(String host, byte[] certificate) { this.host = host; this.certificate = certificate; }
+    }
+
+    private static List<KnownTv> decodeKnownTvs(String encoded) {
+        ArrayList<KnownTv> result = new ArrayList<>();
+        if (encoded == null || encoded.isEmpty()) return Collections.emptyList();
+        for (String line : encoded.split("\n")) {
+            int split = line.indexOf(' ');
+            if (split <= 0 || result.size() >= MAX_KNOWN_TVS) continue;
+            try {
+                byte[] certificate = Base64.decode(line.substring(split + 1), Base64.NO_WRAP);
+                if (certificate.length > 0) result.add(new KnownTv(line.substring(0, split), certificate));
+            } catch (IllegalArgumentException invalid) { /* Skip a damaged entry only. */ }
+        }
+        return Collections.unmodifiableList(result);
+    }
+
+    private static String encodeKnownTvs(List<KnownTv> tvs) {
+        StringBuilder out = new StringBuilder();
+        for (KnownTv tv : tvs) {
+            if (out.length() > 0) out.append('\n');
+            out.append(tv.host).append(' ').append(Base64.encodeToString(tv.certificate, Base64.NO_WRAP));
+        }
+        return out.toString();
+    }
+
+    /** The remembered list once {@code next} becomes the active TV; the old active TV is kept. */
+    private List<KnownTv> retiring(byte[] next) {
+        ArrayList<KnownTv> result = new ArrayList<>();
+        byte[] active = pin;
+        if (isPaired() && !Arrays.equals(active, next)) result.add(new KnownTv(host, active.clone()));
+        for (KnownTv tv : knownTvs) {
+            if (result.size() >= MAX_KNOWN_TVS) break;
+            if (Arrays.equals(tv.certificate, next)) continue;
+            boolean duplicate = false;
+            for (KnownTv kept : result) duplicate |= Arrays.equals(kept.certificate, tv.certificate);
+            if (!duplicate) result.add(tv);
+        }
+        return Collections.unmodifiableList(result);
+    }
+
+    /**
+     * Make a remembered TV active after a ready pinned connection proved its exact
+     * certificate. The previous active TV is remembered; nothing is ever discarded
+     * except beyond the bounded list. Runs under connectionLock or on the main handler.
+     */
+    private boolean adoptKnownTv(String address, byte[] certificate) {
+        List<KnownTv> next = retiring(certificate);
+        String oldHost = preferences.getString("host", "");
+        String oldCertificate = preferences.getString("certificate", "");
+        String oldKnown = preferences.getString("previous_tvs", "");
+        if (preferences.edit().putString("host", address)
+                .putString("certificate", Base64.encodeToString(certificate, Base64.NO_WRAP))
+                .putString("previous_tvs", encodeKnownTvs(next)).commit()) {
+            host = address;
+            pin = certificate.clone();
+            knownTvs = next;
+            return true;
+        }
+        preferences.edit().putString("host", oldHost).putString("certificate", oldCertificate)
+                .putString("previous_tvs", oldKnown).commit();
         return false;
     }
 
@@ -478,9 +594,11 @@ final class RemoteEngine {
     void forget() {
         cancelPairing();
         closeRemote();
-        preferences.edit().remove("host").remove("certificate").remove("pairing_identity_version").apply();
+        preferences.edit().remove("host").remove("certificate").remove("pairing_identity_version")
+                .remove("previous_tvs").apply();
         host = "";
         pin = null;
+        knownTvs = Collections.emptyList();
         pairedIdentityVersion = 0;
         publishPictureState("unknown");
         dogMode = "unknown"; dogBusy = false; dogNotice("Pair your TV to check Dog Mode.");
@@ -1005,6 +1123,7 @@ final class RemoteEngine {
     private TvProtocol.Remote connect(Operation operation, int deliveryReserve) throws Exception {
         final String address;
         final byte[] certificate;
+        final List<KnownTv> others;
         synchronized (connectionLock) {
             if (!canRun(operation)) throw new IOException("Control cancelled");
             if (!isPaired()) throw new IOException(pairingRequiredMessage());
@@ -1013,6 +1132,7 @@ final class RemoteEngine {
             closeRemote();
             address = host;
             certificate = pin.clone();
+            others = knownTvs;
         }
         Exception original;
         try {
@@ -1035,39 +1155,67 @@ final class RemoteEngine {
         state("Looking for your TV…", operation.token);
         recovery.start();
         try {
+            // Back at a TV paired earlier (home after a hotel, for example): its last
+            // address and exact pin are tried while the scan runs. No code is requested.
+            for (KnownTv known : others) {
+                if (!canRun(operation)) throw new IOException("Control cancelled");
+                TvProtocol.Remote connected = null;
+                try {
+                    connected = connectCandidate(operation, known.host, known.certificate, 2000, deliveryReserve);
+                    return adoptConnection(operation, connected, known.host, known.certificate, false);
+                } catch (Exception failedKnown) {
+                    if (connected != null) connected.close();
+                    if (failedKnown instanceof AddressSaveException) throw failedKnown;
+                    if (!canRun(operation)) throw new IOException("Control cancelled");
+                }
+            }
             int checked = 0;
             while (checked < MAX_RECOVERY_CANDIDATES) {
                 if (!canRun(operation)) throw new IOException("Control cancelled");
                 String candidate = recovery.next();
                 if (candidate == null) break;
                 checked++;
-                TvProtocol.Remote connected = null;
-                try {
-                    connected = connectCandidate(operation, candidate, certificate, 2000, deliveryReserve);
-                    synchronized (connectionLock) {
-                        if (!canRun(operation) || !connected.isOpen()) throw new IOException("Control cancelled");
-                        // A discovered label is never trust. Only pinned ready mutual TLS
-                        // may replace the address, while this exact initiating owner lives.
-                        if (!saveAddress(candidate)) throw new AddressSaveException();
-                        host = candidate;
-                        remote = connected;
-                        observeKeyboard(connected, operation.token);
+                // The active pin first, then pins of TVs paired earlier. A discovered label
+                // is never trust: only an exact saved pin with ready mutual TLS is accepted.
+                for (int index = -1; index < others.size(); index++) {
+                    KnownTv known = index < 0 ? null : others.get(index);
+                    if (known != null && known.host.equals(candidate)) continue; // Already tried above.
+                    byte[] trusted = known == null ? certificate : known.certificate;
+                    TvProtocol.Remote connected = null;
+                    try {
+                        connected = connectCandidate(operation, candidate, trusted, 2000, deliveryReserve);
+                        return adoptConnection(operation, connected, candidate, trusted, known == null);
+                    } catch (Exception failedCandidate) {
+                        if (connected != null) connected.close();
+                        if (failedCandidate instanceof AddressSaveException) throw failedCandidate;
+                        if (!canRun(operation)) throw new IOException("Control cancelled");
+                        // An unreachable address will not answer to another pin either.
+                        if (unreachable(failedCandidate)) break;
                     }
-                    final String accepted = candidate;
-                    main.post(() -> {
-                        if (current(operation.token) && accepted.equals(host)) publishPictureState("unknown");
-                    });
-                    return connected;
-                } catch (Exception failedCandidate) {
-                    if (connected != null) connected.close();
-                    if (failedCandidate instanceof AddressSaveException) throw failedCandidate;
-                    if (!canRun(operation)) throw new IOException("Control cancelled");
                 }
             }
             throw original;
         } finally {
             synchronized (connectionLock) { recovery.close(); }
         }
+    }
+
+    /** Persist and use a recovered connection while this exact initiating owner lives. */
+    private TvProtocol.Remote adoptConnection(Operation operation, TvProtocol.Remote connected,
+            String address, byte[] certificate, boolean activeTv) throws Exception {
+        synchronized (connectionLock) {
+            if (!canRun(operation) || !connected.isOpen()) throw new IOException("Control cancelled");
+            if (activeTv) {
+                if (!saveAddress(address)) throw new AddressSaveException();
+                host = address;
+            } else if (!adoptKnownTv(address, certificate)) throw new AddressSaveException();
+            remote = connected;
+            observeKeyboard(connected, operation.token);
+        }
+        main.post(() -> {
+            if (current(operation.token) && address.equals(host)) publishPictureState("unknown");
+        });
+        return connected;
     }
 
     private static final class AddressSaveException extends IOException {

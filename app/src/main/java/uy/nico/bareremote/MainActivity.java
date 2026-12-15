@@ -64,6 +64,7 @@ public final class MainActivity extends Activity implements RemoteEngine.Listene
     private EditText codeInput;
     private TvDiscovery discovery;
     private TextView discoverySelection;
+    private Button pairCheckedTv;
     private TextView setupConnectionStatus, setupConnectionError, setupDogStatus;
     private Button setupDogAction, setupDogCheck, setupDogSetup, setupForget;
     private final List<View> setupConnectionActions = new ArrayList<>();
@@ -472,6 +473,14 @@ public final class MainActivity extends Activity implements RemoteEngine.Listene
         discoverySelection.setVisibility(View.GONE);
         discoverySelection.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         television.addView(discoverySelection);
+        // Shown only after a saved-TV check fails, e.g. back home after pairing a hotel TV.
+        pairCheckedTv = button("Pair this TV with a code", "Request a pairing code on the selected TV");
+        pairCheckedTv.setVisibility(View.GONE);
+        pairCheckedTv.setOnClickListener(v -> pairSetupAddress());
+        LinearLayout.LayoutParams pairCheckedParams = new LinearLayout.LayoutParams(-1, dp(48));
+        pairCheckedParams.topMargin = dp(8);
+        television.addView(pairCheckedTv, pairCheckedParams);
+        setupActions.add(pairCheckedTv);
 
         LinearLayout connectionOptions = column();
         connectionOptions.setPadding(0, dp(8), 0, 0);
@@ -717,7 +726,8 @@ public final class MainActivity extends Activity implements RemoteEngine.Listene
         addressReconnectInProgress = true;
         setSetupBusy(true);
         discoverySelection.setTextColor(GREEN);
-        discoverySelection.setText("Checking your saved TV at " + host + "…");
+        discoverySelection.setText("Checking for a paired TV at " + host + "…");
+        if (pairCheckedTv != null) pairCheckedTv.setVisibility(View.GONE);
         discoverySelection.setPadding(0, dp(8), 0, 0);
         discoverySelection.setVisibility(View.VISIBLE);
         enableControls(false);
@@ -730,6 +740,10 @@ public final class MainActivity extends Activity implements RemoteEngine.Listene
             if (error != null) {
                 discoverySelection.setTextColor(WHITE);
                 discoverySelection.setText(error);
+                if (pairCheckedTv != null && !"Control cancelled".equals(error)) {
+                    pairCheckedTv.setText("Pair " + host + " with a code");
+                    pairCheckedTv.setVisibility(View.VISIBLE);
+                }
                 return;
             }
             hostDraft = safeHost();
@@ -755,7 +769,7 @@ public final class MainActivity extends Activity implements RemoteEngine.Listene
         if (!resumed || setupDialog == null || discoveryDialog != null) return;
         LinearLayout body = dialogBody();
         body.addView(text(engine.isPaired()
-                ? "Select your saved TV to reconnect without a pairing code. Its identity will be checked before its address is saved."
+                ? "Select your TV. A TV this phone paired before reconnects without a code; for any other TV you can request a pairing code."
                 : "Turn on your TV. Select it below, then tap Pair in Setup to request its code.", 15, WHITE));
         TextView status = text("Scanning…", 14, MUTED);
         status.setPadding(0, dp(12), 0, dp(8));

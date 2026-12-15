@@ -13,9 +13,9 @@ the Android releases below.
 
 **[Download macOS 0.4.1](https://github.com/nicolas-mvd/bareremote/releases/download/macos-v0.4.1-prototype/BareRemote-macOS.zip)** · [Mac release notes and checksum](https://github.com/nicolas-mvd/bareremote/releases/tag/macos-v0.4.1-prototype). Apple Development-signed prototype; not notarized. See the [installation and signing notes](macos/README.md#build-and-open).
 
-**Prototype, version 0.7.1 (code 16).** Android 8+; targets Android 15. Ordinary remote controls do not require the separate [BareHome TV launcher](https://github.com/nicolas-mvd/barehome). Dog Mode requires BareHome 1.4 and its one-time TV setup. Compatibility checks are listed below; releases remain prereleases.
+**Prototype, version 0.7.2 (code 17).** Android 8+; targets Android 15. Ordinary remote controls do not require the separate [BareHome TV launcher](https://github.com/nicolas-mvd/barehome). Dog Mode requires BareHome 1.4 and its one-time TV setup. Compatibility checks are listed below; releases remain prereleases.
 
-**[Download BareRemote.apk](https://github.com/nicolas-mvd/bareremote/releases/download/v0.7.1-prototype/BareRemote.apk)** · [Release notes and checksum](https://github.com/nicolas-mvd/bareremote/releases/tag/v0.7.1-prototype)
+**[Download BareRemote.apk](https://github.com/nicolas-mvd/bareremote/releases/download/v0.7.2-prototype/BareRemote.apk)** · [Release notes and checksum](https://github.com/nicolas-mvd/bareremote/releases/tag/v0.7.2-prototype)
 
 [App preview](docs/screenshots/app.png) · [Full-page widget preview](docs/screenshots/widget.png). These show version 0.3.0 on the Android emulator, paired with a local simulated TV.
 
@@ -42,7 +42,16 @@ successful check.
 
 For a first pairing, select a result and tap **Pair**. To pair a different or reset
 TV, deliberately choose **Pair with a TV code** in Setup. Selecting a scan result
-never automatically falls back to requesting a new code. Scanning and checking a
+never automatically falls back to requesting a new code. From 0.7.2, if the
+selected TV is not one this phone has paired, Setup shows **Pair this TV with a
+code** for that address.
+
+From 0.7.2 the phone also remembers up to four TVs it paired earlier, each with its
+own exact certificate. Pairing a hotel TV no longer erases your home TV: back home,
+opening the remote, Sync or selecting it in a scan reconnects to it without a code
+and makes it the current TV again. **Forget TV** clears every remembered TV.
+A home TV that was already replaced by an earlier version still needs one new
+pairing code. Scanning and checking a
 saved TV do not send remote keys. You can stop early, select a result while
 scanning, or scan again.
 
@@ -353,6 +362,14 @@ no replay of uncertain commands. The shared TV path was physically checked
 through the Mac client; no physical Android phone was used. See the
 [Dog Mode validation and limits](docs/DOG_MODE.md#physical-validation--2026-10-23).
 
+
+Version **0.7.2** fixes returning to an earlier TV. Previously the phone kept
+only the most recent TV's certificate, so after pairing another TV the original
+one failed every reconnect and its scan result could only re-run the same failing
+check. Earlier TVs are now remembered and recovered with their own pins, and a
+failed check offers pairing that address. Engine tests cover home → hotel → home
+by automatic recovery, a changed home address, and explicit selection; no
+physical TV or phone was used for this change.
 
 Version **0.7.1** fixes NS NOW turning black when the Android remote reopens.
 Opening/reconnecting the remote, opening Settings and Sync now connect without
