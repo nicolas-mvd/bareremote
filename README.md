@@ -7,11 +7,11 @@ Build it with `./macos/build.sh` and open `build/macos/BareRemote.app`. It uses 
 own Keychain pairing identity and supports the same TV controls, local discovery,
 TV text entry, keyboard navigation, hold-to-repeat, and BareHome picture
 confirmation, plus a menu bar remote, movable desktop remote and manual
-**Check for Updates**. Version 0.4.1 (build 15) requires macOS 13+.
+**Check for Updates**. Version 0.4.2 (build 16) requires macOS 13+.
 The desktop prototype has separate validation and versioning from
 the Android releases below.
 
-**[Download macOS 0.4.1](https://github.com/nicolas-mvd/bareremote/releases/download/macos-v0.4.1-prototype/BareRemote-macOS.zip)** · [Mac release notes and checksum](https://github.com/nicolas-mvd/bareremote/releases/tag/macos-v0.4.1-prototype). Apple Development-signed prototype; not notarized. See the [installation and signing notes](macos/README.md#build-and-open).
+**[Download macOS 0.4.2](https://github.com/nicolas-mvd/bareremote/releases/download/macos-v0.4.2-prototype/BareRemote-macOS.zip)** · [Mac release notes and checksum](https://github.com/nicolas-mvd/bareremote/releases/tag/macos-v0.4.2-prototype). Apple Development-signed prototype; not notarized. See the [installation and signing notes](macos/README.md#build-and-open).
 
 **Prototype, version 0.7.2 (code 17).** Android 8+; targets Android 15. Ordinary remote controls do not require the separate [BareHome TV launcher](https://github.com/nicolas-mvd/barehome). Dog Mode requires BareHome 1.4 and its one-time TV setup. Compatibility checks are listed below; releases remain prereleases.
 

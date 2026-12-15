@@ -1,6 +1,6 @@
 # BareRemote for macOS
 
-A small native macOS remote for Android TV. Version **0.4.1 prototype (build 15)**, macOS
+A small native macOS remote for Android TV. Version **0.4.2 prototype (build 16)**, macOS
 **13 Ventura or newer**. SwiftUI/AppKit, Network, Security and CryptoKit; no
 third-party runtime dependencies, Java runtime, accounts, telemetry, polling,
 login item or background service. Includes a menu bar remote and a movable
@@ -53,7 +53,7 @@ in Edit Widgets. It is excluded from the normal app bundle. Developers can opt
 in with `BAREREMOTE_INCLUDE_WIDGETKIT=1 ./macos/build.sh`; this requires macOS 14+
 for the extension and does not replace the built-in desktop remote.
 
-**[Download the 0.4.1 prototype](https://github.com/nicolas-mvd/bareremote/releases/download/macos-v0.4.1-prototype/BareRemote-macOS.zip)** · [Release notes and checksum](https://github.com/nicolas-mvd/bareremote/releases/tag/macos-v0.4.1-prototype).
+**[Download the 0.4.2 prototype](https://github.com/nicolas-mvd/bareremote/releases/download/macos-v0.4.2-prototype/BareRemote-macOS.zip)** · [Release notes and checksum](https://github.com/nicolas-mvd/bareremote/releases/tag/macos-v0.4.2-prototype).
 
 The build uses the explicitly selected `BAREREMOTE_SIGN_IDENTITY`, or a locally
 saved selection in `.keys/macos-signing-identity`. Without either it uses an ad
@@ -372,6 +372,12 @@ restoration/helper removal. Only arm64 was executed. The three-hour prompt and
 long-duration playback remain physically untested. See the
 [Dog Mode validation record](../docs/DOG_MODE.md#physical-validation--2026-10-23).
 
+
+Version **0.4.2** remembers up to four TVs paired earlier, each with its own exact
+certificate. Pairing another TV (for example at a hotel) no longer erases the
+original: back home, reconnecting finds it again without a code. If a Setup
+address check matches no saved TV, Setup offers **Pair this TV with a code**.
+Forget clears every remembered TV. Tested with native and loopback suites only.
 
 Version **0.4.1** makes connection, reopening, Settings and Sync passive: no TV
 status app link is launched automatically. It retains the last confirmed picture
